@@ -1,0 +1,111 @@
+// db.js — capa de datos usando PostgreSQL (pensado para un proyecto gratuito
+// de Neon: https://neon.tech). Todas las funciones son asíncronas.
+const bcrypt = require('bcryptjs');
+const { Pool } = require('pg');
+
+if (!process.env.DATABASE_URL){
+  console.error('\nFalta la variable de entorno DATABASE_URL.');
+  console.error('Creá una base de datos Postgres gratuita en https://neon.tech, copiá su');
+  console.error('connection string y ponela en un archivo .env como:');
+  console.error('  DATABASE_URL=postgresql://usuario:password@host/dbname?sslmode=require\n');
+  process.exit(1);
+}
+
+const isLocal = /localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL);
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: isLocal ? false : { rejectUnauthorized: false },
+});
+
+async function query(text, params){
+  return pool.query(text, params);
+}
+
+async function getSetting(key, fallback){
+  const r = await query('SELECT value FROM settings WHERE key = $1', [key]);
+  return r.rows.length ? r.rows[0].value : fallback;
+}
+async function setSetting(key, value){
+  await query(
+    `INSERT INTO settings (key, value) VALUES ($1, $2)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value`,
+    [key, String(value)]
+  );
+}
+
+async function init(){
+  await query(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+  `);
+  await query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('admin','caja','entrega')),
+      pin_hash TEXT NOT NULL
+    );
+  `);
+  await query(`
+    CREATE TABLE IF NOT EXISTS menu (
+      id SERIAL PRIMARY KEY,
+      name TEXT NOT NULL,
+      price DOUBLE PRECISION NOT NULL
+    );
+  `);
+  await query(`
+    CREATE TABLE IF NOT EXISTS tickets (
+      code TEXT PRIMARY KEY,
+      number INTEGER NOT NULL,
+      item TEXT NOT NULL,
+      note TEXT,
+      qty INTEGER NOT NULL,
+      price DOUBLE PRECISION NOT NULL,
+      total DOUBLE PRECISION NOT NULL,
+      created_by TEXT NOT NULL,
+      created_by_name TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL,
+      status TEXT NOT NULL DEFAULT 'valido' CHECK (status IN ('valido','entregado','anulado')),
+      used_by TEXT,
+      used_by_name TEXT,
+      used_at TIMESTAMPTZ
+    );
+  `);
+
+  const seeded = await getSetting('seeded', null);
+  if (!seeded){
+    await setSetting('business', 'Vida en Señas Villa Nueva');
+    await setSetting('next_number', '1');
+
+    const defaultUsers = [
+      ['admin', 'Administrador', 'admin', '1234'],
+      ['caja1', 'Caja 1', 'caja', '1111'],
+      ['caja2', 'Caja 2', 'caja', '2222'],
+      ['entrega1', 'Entrega 1', 'entrega', '3333'],
+      ['entrega2', 'Entrega 2', 'entrega', '4444'],
+    ];
+    for (const [id, name, role, pin] of defaultUsers){
+      await query(
+        'INSERT INTO users (id, name, role, pin_hash) VALUES ($1, $2, $3, $4)',
+        [id, name, role, bcrypt.hashSync(pin, 10)]
+      );
+    }
+
+    const defaultMenu = [
+      ['Plato de comida', 25],
+      ['Bebida', 10],
+      ['Postre', 8],
+      ['Boleto de entrada', 15],
+    ];
+    for (const [name, price] of defaultMenu){
+      await query('INSERT INTO menu (name, price) VALUES ($1, $2)', [name, price]);
+    }
+
+    await setSetting('seeded', '1');
+    console.log('Base de datos inicializada con usuarios, menú y PIN por defecto.');
+  }
+}
+
+module.exports = { query, getSetting, setSetting, init, pool };

@@ -1,0 +1,23 @@
+{
+  "name": "vidaensenas-tickets",
+  "version": "1.0.0",
+  "description": "Sistema de tickets digitales con QR de un solo uso para Vida en Señas Villa Nueva",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "express-session": "^1.19.0",
+    "pg": "^8.23.0"
+  }
+}
