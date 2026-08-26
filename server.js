@@ -260,8 +260,13 @@ app.get('/api/summary', requireAuth, asyncRoute(async (req, res) => {
 }));
 
 /* ---------- frontend estático ---------- */
-app.use(express.static(path.join(__dirname, 'public')));
-app.use((req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+const STATIC_FILES = new Set(['index.html', 'styles.css', 'app.js', 'qrcode-lib.js']);
+app.use((req, res, next) => {
+  const name = req.path.replace(/^\//, '');
+  if (STATIC_FILES.has(name)) return res.sendFile(path.join(__dirname, name));
+  next();
+});
+app.use((req, res) => res.sendFile(path.join(__dirname, 'index.html')));
 
 /* ---------- manejo de errores ---------- */
 app.use((err, req, res, next) => {
