@@ -137,6 +137,10 @@
     color:#fff; padding:40px 32px; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:16px;
   }
   .login-hero .vs-badge.lg{ background:#fff; color:var(--accent); }
+  .login-logo{
+    width:180px; max-width:70%; height:auto; display:block;
+    background:#fff; border-radius:16px; padding:12px; box-shadow:var(--shadow-2);
+  }
   .login-hero .eyebrow{ color:rgba(255,255,255,.75); }
   .login-hero h1{ font-size:1.7rem; font-weight:800; line-height:1.15; color:#fff; }
   .login-hero h1 .accent-word{ color:#B7F0C6; }

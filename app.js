@@ -188,7 +188,7 @@ async function renderLogin(){
   '<div class="login-wrap">' +
     '<div class="login-shell">' +
       '<div class="login-hero">' +
-        vsBadge('lg') +
+        '<img class="login-logo" src="/logo.png" alt="Vida en Señas Villa Nueva">' +
         '<div class="eyebrow">Bienvenido a</div>' +
         '<h1>Vida en <span class="accent-word">Señas</span></h1>' +
         '<div class="place">VILLA NUEVA</div>' +
