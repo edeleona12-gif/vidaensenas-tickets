@@ -185,6 +185,16 @@
   .menu-item-btn .mi-name{ font-weight:600; display:block; margin-bottom:3px; }
   .menu-item-btn .mi-price{ font-family:var(--font-mono); color:var(--accent-strong); font-weight:600; font-size:.9rem; }
 
+  /* Comidas agregadas al pedido (caja) */
+  .venta-items-list{ border:1px solid var(--line); border-radius:var(--radius-md); overflow:hidden; margin:4px 0 2px; }
+  .venta-item-row{
+    display:flex; align-items:center; gap:12px; padding:10px 14px;
+    border-bottom:1px solid var(--line); background:var(--surface-2);
+  }
+  .venta-item-row:last-child{ border-bottom:none; }
+  .venta-item-row .vi-name{ flex:1; font-weight:600; }
+  .venta-item-row .vi-total{ color:var(--accent-strong); font-weight:600; }
+
   /* Ticket stub */
   .stub{
     max-width:380px; margin:0 auto; background:var(--surface); border:1px solid var(--line);

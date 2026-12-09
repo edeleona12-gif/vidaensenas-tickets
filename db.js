@@ -62,10 +62,11 @@ async function init(){
     CREATE TABLE IF NOT EXISTS tickets (
       code TEXT PRIMARY KEY,
       number INTEGER NOT NULL,
-      item TEXT NOT NULL,
+      item TEXT,
       note TEXT,
-      qty INTEGER NOT NULL,
-      price DOUBLE PRECISION NOT NULL,
+      qty INTEGER,
+      price DOUBLE PRECISION,
+      items JSONB,
       total DOUBLE PRECISION NOT NULL,
       created_by TEXT NOT NULL,
       created_by_name TEXT NOT NULL,
@@ -76,6 +77,21 @@ async function init(){
       used_at TIMESTAMPTZ
     );
   `);
+  // Migración: los tickets ahora guardan una lista de comidas (`items`, JSONB)
+  // en vez de un solo producto por ticket, para que Caja pueda agregar más de
+  // una comida al mismo pedido/QR. Las columnas antiguas (item/qty/price) se
+  // vuelven opcionales y se usan solo para rellenar `items` en tickets que ya
+  // existían antes de este cambio.
+  await query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS items JSONB;`);
+  await query(`ALTER TABLE tickets ALTER COLUMN item DROP NOT NULL;`);
+  await query(`ALTER TABLE tickets ALTER COLUMN qty DROP NOT NULL;`);
+  await query(`ALTER TABLE tickets ALTER COLUMN price DROP NOT NULL;`);
+  await query(`
+    UPDATE tickets
+    SET items = jsonb_build_array(jsonb_build_object('name', item, 'price', price, 'qty', qty))
+    WHERE items IS NULL AND item IS NOT NULL;
+  `);
+  await query(`UPDATE tickets SET items = '[]'::jsonb WHERE items IS NULL;`);
 
   const seeded = await getSetting('seeded', null);
   if (!seeded){

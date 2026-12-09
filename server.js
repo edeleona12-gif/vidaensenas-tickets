@@ -51,17 +51,18 @@ function asyncRoute(fn){
 }
 function rowToTicket(r){
   return {
-    code: r.code, number: r.number, item: r.item, note: r.note || '', qty: r.qty,
-    price: r.price, total: r.total, createdBy: r.created_by, createdByName: r.created_by_name,
+    code: r.code, number: r.number, items: r.items || [], note: r.note || '',
+    total: r.total, createdBy: r.created_by, createdByName: r.created_by_name,
     createdAt: r.created_at, status: r.status, usedBy: r.used_by, usedByName: r.used_by_name, usedAt: r.used_at,
   };
 }
 // Vista reducida de un ticket para el rol Entrega: solo lo necesario para
-// identificar y entregar el pedido (número, producto, cantidad, nota y
-// estado) — sin precio, sin quién lo generó ni fechas.
+// identificar y entregar el pedido (número, comidas y nota, y estado) — sin
+// precio (ni por comida ni total), sin quién lo generó ni fechas.
 function rowToTicketForEntrega(r){
+  const items = (r.items || []).map(it => ({ name: it.name, qty: it.qty }));
   return {
-    code: r.code, number: r.number, item: r.item, note: r.note || '', qty: r.qty, status: r.status,
+    code: r.code, number: r.number, items, note: r.note || '', status: r.status,
   };
 }
 
@@ -152,23 +153,29 @@ app.put('/api/settings/business', requireRole('admin'), asyncRoute(async (req, r
 
 /* ---------- tickets ---------- */
 app.post('/api/tickets', requireRole('caja'), asyncRoute(async (req, res) => {
-  const { item, price, qty, note } = req.body || {};
-  const name = String(item || '').trim();
-  const p = parseFloat(price);
-  const q = Math.max(1, parseInt(qty, 10) || 1);
-  if (!name) return res.status(400).json({ error: 'missing_item' });
-  if (isNaN(p) || p < 0) return res.status(400).json({ error: 'invalid_price' });
+  const { items, note } = req.body || {};
+  const rawList = Array.isArray(items) ? items : [];
+  const clean = [];
+  for (const it of rawList){
+    const name = String((it && it.name) || '').trim();
+    if (!name) continue;
+    const p = parseFloat(it && it.price);
+    if (isNaN(p) || p < 0) return res.status(400).json({ error: 'invalid_price' });
+    const q = Math.max(1, parseInt(it && it.qty, 10) || 1);
+    clean.push({ name, price: round2(p), qty: q });
+  }
+  if (!clean.length) return res.status(400).json({ error: 'missing_items' });
 
   const number = parseInt(await db.getSetting('next_number', '1'), 10);
   const code = await genCode();
-  const total = round2(p * q);
+  const total = round2(clean.reduce((s, it) => s + round2(it.price * it.qty), 0));
   const createdAt = new Date().toISOString();
   const user = req.session.user;
 
   await db.query(
-    `INSERT INTO tickets (code, number, item, note, qty, price, total, created_by, created_by_name, created_at, status)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'valido')`,
-    [code, number, name, String(note || '').trim(), q, round2(p), total, user.id, user.name, createdAt]
+    `INSERT INTO tickets (code, number, items, note, total, created_by, created_by_name, created_at, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'valido')`,
+    [code, number, JSON.stringify(clean), String(note || '').trim(), total, user.id, user.name, createdAt]
   );
   await db.setSetting('next_number', String(number + 1));
 
@@ -228,10 +235,11 @@ app.get('/api/tickets', requireRole('admin'), asyncRoute(async (req, res) => {
 
 app.get('/api/tickets/export.csv', requireRole('admin'), asyncRoute(async (req, res) => {
   const r = await db.query('SELECT * FROM tickets ORDER BY number ASC');
-  const header = ['Numero','Codigo','Producto','Nota','Cantidad','Precio','Total','GeneradoPor','FechaGeneracion','Estado','EntregadoPor','FechaEntrega'];
+  const header = ['Numero','Codigo','Productos','Nota','Total','GeneradoPor','FechaGeneracion','Estado','EntregadoPor','FechaEntrega'];
   const lines = [header.join(',')];
   for (const t of r.rows){
-    const vals = [t.number, t.code, t.item, t.note || '', t.qty, t.price, t.total, t.created_by_name, t.created_at, t.status, t.used_by_name || '', t.used_at || ''];
+    const productos = (t.items || []).map(it => it.name + (it.qty > 1 ? ' x' + it.qty : '')).join('; ');
+    const vals = [t.number, t.code, productos, t.note || '', t.total, t.created_by_name, t.created_at, t.status, t.used_by_name || '', t.used_at || ''];
     lines.push(vals.map(v => {
       const s = String(v === null || v === undefined ? '' : v).replace(/"/g, '""');
       return /[",\n]/.test(s) ? `"${s}"` : s;
@@ -248,7 +256,7 @@ app.get('/api/public/ticket/:code', asyncRoute(async (req, res) => {
   const r = await db.query('SELECT * FROM tickets WHERE code = $1', [req.params.code.toUpperCase()]);
   if (!r.rows.length) return res.status(404).json({ error: 'not_found', business });
   const t = rowToTicket(r.rows[0]);
-  res.json({ business, ticket: { number: t.number, item: t.item, note: t.note, qty: t.qty, total: t.total, status: t.status, code: t.code } });
+  res.json({ business, ticket: { number: t.number, items: t.items, note: t.note, total: t.total, status: t.status, code: t.code } });
 }));
 
 /* ---------- resumen ---------- */

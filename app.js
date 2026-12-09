@@ -9,6 +9,7 @@ var entregaSearch = null;
 var pendingAnular = null;
 var menuDraft = null;
 var usersDraft = null;
+var ventaDraft = null; // { items: [{name,price,qty}], note: '' } — pedido en construcción en Caja
 var ROLE_LABELS = { admin: 'Admin', caja: 'Caja', entrega: 'Entrega' };
 
 /* ---------- utilidades ---------- */
@@ -115,6 +116,11 @@ function qrSVG(text, sizePx){
   return '<svg class="qr-svg" viewBox="0 0 ' + sizePx + ' ' + sizePx + '" width="' + sizePx + '" height="' + sizePx + '" role="img" aria-label="Código QR del ticket">' +
     '<rect width="' + sizePx + '" height="' + sizePx + '" fill="#ffffff"/><g fill="#14140f">' + rects.join('') + '</g></svg>';
 }
+function ticketItemsHTML(items){
+  return (items || []).map(function(it){
+    return '<div class="stub-item">' + esc(it.name) + (it.qty > 1 ? ' × ' + it.qty : '') + '</div>';
+  }).join('');
+}
 function ticketStubHTML(business, t, footButton){
   var url = location.origin + location.pathname + '?t=' + t.code;
   return '' +
@@ -125,7 +131,7 @@ function ticketStubHTML(business, t, footButton){
     '</div>' +
     '<div class="stub-divider"></div>' +
     '<div class="stub-body">' +
-      '<div class="stub-item">' + esc(t.item) + (t.qty>1?' × '+t.qty:'') + '</div>' +
+      ticketItemsHTML(t.items) +
       (t.note ? '<div class="stub-note">' + esc(t.note) + '</div>' : '') +
       '<div class="stub-total tabular">' + fmtMoney(t.total) + '</div>' +
       '<div class="qr-frame">' + qrSVG(url, 200) + '</div>' +
@@ -271,18 +277,34 @@ async function renderCaja(){
       '</div>' +
     '</div></div>');
 }
-function setCajaScreen(s){ SCREEN.caja = s; renderCaja(); }
+function setCajaScreen(s){ SCREEN.caja = s; if (s === 'venta') resetVentaDraft(); renderCaja(); }
+function resetVentaDraft(){ ventaDraft = { items: [], note: '' }; }
 async function renderCajaVenta(business){
   var menu = [];
   try { menu = await api('GET', '/api/menu'); } catch (e){ if (handleAuthError(e)) return; }
+  if (!ventaDraft) resetVentaDraft();
   var menuButtons = menu.map(function(m, i){
     return '<button class="menu-item-btn" data-menu-idx="' + i + '" onclick="fillItemFromMenu(this)">' +
       '<span class="mi-name">' + esc(m.name) + '</span><span class="mi-price">' + fmtMoney(m.price) + '</span></button>';
   }).join('');
   window.__menuCache = menu;
+
+  var itemRows = ventaDraft.items.map(function(it, i){
+    return '<div class="venta-item-row">' +
+      '<div class="vi-name">' + esc(it.name) + (it.qty > 1 ? ' × ' + it.qty : '') + '</div>' +
+      '<div class="vi-total tabular">' + fmtMoney(it.price * it.qty) + '</div>' +
+      '<button class="btn btn-ghost btn-sm" onclick="quitarVentaItem(' + i + ')">Quitar</button>' +
+    '</div>';
+  }).join('');
+  var itemsBlock = ventaDraft.items.length
+    ? '<div class="venta-items-list">' + itemRows + '</div>'
+    : '<p class="muted" style="margin:10px 0;">Todavía no agregaste ninguna comida al pedido.</p>';
+  var granTotal = ventaDraft.items.reduce(function(s, it){ return s + it.price * it.qty; }, 0);
+
   setApp(topbarHTML(business) + '<div class="screen">' + backLink('Volver al panel', "setCajaScreen('panel')") +
   '<div class="card">' +
     '<p class="eyebrow">Pedido</p><h2 style="margin-bottom:14px;">Elegí del menú o escribí el pedido</h2>' +
+    '<p class="muted" style="margin:-8px 0 16px;">Hacé clic en el menú para agregar comidas al pedido, o escribí un producto manual abajo. Podés agregar varias comidas antes de generar el ticket.</p>' +
     '<div class="menu-grid" style="margin-bottom:20px;">' + menuButtons + '</div>' +
     '<div class="row" style="align-items:flex-start;">' +
       '<div class="field" style="flex:2;min-width:200px;"><label for="itemName">Producto</label>' +
@@ -292,42 +314,62 @@ async function renderCajaVenta(business){
       '<div class="field" style="flex:1;min-width:90px;"><label for="itemQty">Cantidad</label>' +
         '<input type="number" id="itemQty" min="1" step="1" value="1" oninput="updateTotal()"></div>' +
     '</div>' +
-    '<div class="field"><label for="itemNote">Nota (opcional)</label>' +
-      '<input type="text" id="itemNote" placeholder="Ej. sin cebolla, para llevar"></div>' +
+    '<div class="space-between" style="margin-top:6px;margin-bottom:22px;">' +
+      '<div><span class="muted">Subtotal: </span><span class="tabular" id="totalPreview" style="font-size:1.1rem;font-weight:700;">Q 0.00</span></div>' +
+      '<button class="btn" onclick="agregarVentaItem()">+ Agregar comida al pedido</button>' +
+    '</div>' +
+    '<p class="eyebrow">Comidas del pedido</p>' +
+    itemsBlock +
+    '<div class="field" style="margin-top:16px;"><label for="ventaNote">Comentario del pedido (opcional)</label>' +
+      '<input type="text" id="ventaNote" value="' + esc(ventaDraft.note) + '" oninput="ventaDraft.note=this.value" placeholder="Ej. mesa 5, para llevar"></div>' +
     '<div class="space-between" style="margin-top:6px;">' +
-      '<div><span class="muted">Total: </span><span class="tabular" id="totalPreview" style="font-size:1.3rem;font-weight:700;">Q 0.00</span></div>' +
+      '<div><span class="muted">Total del pedido: </span><span class="tabular" id="granTotalPreview" style="font-size:1.3rem;font-weight:700;">' + fmtMoney(granTotal) + '</span></div>' +
       '<button class="btn btn-primary" id="btnCrearTicket" onclick="crearTicket()">Generar ticket</button>' +
     '</div>' +
   '</div></div>');
 }
-function fillItem(name, price){
-  document.getElementById('itemName').value = name;
-  document.getElementById('itemPrice').value = price;
-  updateTotal();
+function agregarItemAlPedido(name, price, qty){
+  if (!ventaDraft) resetVentaDraft();
+  var existing = ventaDraft.items.find(function(it){ return it.name === name && it.price === price; });
+  if (existing) existing.qty += qty;
+  else ventaDraft.items.push({ name: name, price: price, qty: qty });
 }
 function fillItemFromMenu(btn){
   var idx = parseInt(btn.getAttribute('data-menu-idx'), 10);
   var m = (window.__menuCache || [])[idx];
-  if (m) fillItem(m.name, m.price);
+  if (!m) return;
+  agregarItemAlPedido(m.name, m.price, 1);
+  renderCaja();
 }
 function updateTotal(){
   var price = parseFloat(document.getElementById('itemPrice').value) || 0;
   var qty = parseInt(document.getElementById('itemQty').value, 10) || 0;
   document.getElementById('totalPreview').textContent = fmtMoney(price * qty);
 }
-async function crearTicket(){
+function agregarVentaItem(){
   var name = document.getElementById('itemName').value.trim();
   var priceRaw = document.getElementById('itemPrice').value;
   var price = parseFloat(priceRaw);
-  var qty = parseInt(document.getElementById('itemQty').value, 10) || 1;
-  var note = document.getElementById('itemNote').value.trim();
+  var qty = Math.max(1, parseInt(document.getElementById('itemQty').value, 10) || 1);
   if (!name){ flash('Escribí o elegí un producto.'); return; }
   if (priceRaw === '' || isNaN(price) || price < 0){ flash('Ingresá un precio válido.'); return; }
-
+  agregarItemAlPedido(name, price, qty);
+  renderCaja();
+}
+function quitarVentaItem(idx){
+  if (!ventaDraft) return;
+  ventaDraft.items.splice(idx, 1);
+  renderCaja();
+}
+async function crearTicket(){
+  if (!ventaDraft || !ventaDraft.items.length){ flash('Agregá al menos una comida al pedido.'); return; }
+  var noteEl = document.getElementById('ventaNote');
+  var note = (noteEl ? noteEl.value : ventaDraft.note || '').trim();
   document.getElementById('btnCrearTicket').disabled = true;
   try {
-    var ticket = await api('POST', '/api/tickets', { item: name, price: price, qty: qty, note: note });
+    var ticket = await api('POST', '/api/tickets', { items: ventaDraft.items, note: note });
     var business = (await api('GET', '/api/business')).business;
+    resetVentaDraft();
     setApp(topbarHTML(business) + '<div class="screen screen-narrow">' +
       ticketStubHTML(business, ticket, '<button class="btn btn-primary btn-block" onclick="dismissCreated()">Generar otro ticket</button>') +
     '</div>');
@@ -337,12 +379,13 @@ async function crearTicket(){
     if (btn) btn.disabled = false;
   }
 }
-function dismissCreated(){ SCREEN.caja = 'venta'; renderCaja(); }
+function dismissCreated(){ SCREEN.caja = 'venta'; resetVentaDraft(); renderCaja(); }
 async function renderCajaHistorial(business){
   var mine = [];
   try { mine = await api('GET', '/api/tickets/mine'); } catch (e){ if (handleAuthError(e)) return; }
   var rows = mine.map(function(t){
-    return '<tr><td class="tabular">#' + t.number + '</td><td>' + esc(t.item) + (t.qty>1?' ×'+t.qty:'') + '</td>' +
+    var prod = (t.items || []).map(function(it){ return esc(it.name) + (it.qty>1?' ×'+it.qty:''); }).join(', ');
+    return '<tr><td class="tabular">#' + t.number + '</td><td>' + prod + '</td>' +
       '<td class="tabular">' + fmtMoney(t.total) + '</td><td>' + fmtDateTime(t.createdAt) + '</td><td>' + statusBadge(t.status) + '</td></tr>';
   }).join('');
   if (!rows) rows = '<tr><td colspan="5" class="muted">Todavía no generaste tickets.</td></tr>';
@@ -383,16 +426,20 @@ function renderEntregaValidar(business){
         '<span>No encontramos ningún ticket con el código <strong>' + esc(entregaSearch.code) + '</strong>. Verificalo e intentá de nuevo.</span></div>';
     } else if (entregaSearch.ticket.status === 'valido'){
       var t2 = entregaSearch.ticket;
+      var itemsList2 = (t2.items || []).map(function(it){
+        return '<div>' + esc(it.name) + (it.qty>1?' × '+it.qty:'') + '</div>';
+      }).join('');
       panel = '<div class="result-panel rp-valido">' +
         '<div class="space-between" style="margin-bottom:14px;"><div>' +
         '<div class="muted tabular" style="font-size:.85rem;">Ticket #' + String(t2.number).padStart(4,'0') + '</div>' +
-        '<div style="font-weight:700;font-size:1.05rem;">' + esc(t2.item) + (t2.qty>1?' × '+t2.qty:'') + '</div>' +
+        '<div style="font-weight:700;font-size:1.05rem;">' + itemsList2 + '</div>' +
         (t2.note ? '<div class="muted">' + esc(t2.note) + '</div>' : '') + '</div>' + statusBadge(t2.status) + '</div>' +
         '<button class="btn btn-primary btn-block" id="btnConfirmar" onclick="confirmarEntrega()">Confirmar entrega</button></div>';
     } else if (entregaSearch.ticket.status === 'entregado'){
       var t3 = entregaSearch.ticket;
+      var itemsList3 = (t3.items || []).map(function(it){ return esc(it.name) + (it.qty>1?' × '+it.qty:''); }).join(', ');
       panel = '<div class="result-panel rp-entregado row" style="align-items:flex-start;">' + iconCross() +
-        '<div><strong>Este ticket ya fue entregado.</strong><br>Ticket #' + String(t3.number).padStart(4,'0') + ' — ' + esc(t3.item) + (t3.qty>1?' × '+t3.qty:'') + '</div></div>';
+        '<div><strong>Este ticket ya fue entregado.</strong><br>Ticket #' + String(t3.number).padStart(4,'0') + ' — ' + itemsList3 + '</div></div>';
     } else {
       panel = '<div class="result-panel rp-anulado row" style="align-items:center;">' + iconCross() + '<span>Este ticket fue <strong>anulado</strong> y ya no tiene validez.</span></div>';
     }
@@ -426,9 +473,10 @@ async function confirmarEntrega(){
   try {
     var ticket = await api('POST', '/api/tickets/' + encodeURIComponent(code) + '/redeem');
     var business = (await api('GET', '/api/business')).business;
+    var itemsList = (ticket.items || []).map(function(it){ return esc(it.name) + (it.qty>1?' × '+it.qty:''); }).join(', ');
     setApp(topbarHTML(business) + '<div class="screen screen-narrow"><div class="card" style="text-align:center;">' +
       iconCheck('rp-icon') + '<h2 style="margin:10px 0 4px;">Entregado</h2>' +
-      '<p class="muted" style="margin-bottom:4px;">Ticket #' + String(ticket.number).padStart(4,'0') + ' — ' + esc(ticket.item) + (ticket.qty>1?' × '+ticket.qty:'') + '</p>' +
+      '<p class="muted" style="margin-bottom:4px;">Ticket #' + String(ticket.number).padStart(4,'0') + ' — ' + itemsList + '</p>' +
       '<p class="muted" style="margin-bottom:18px;">Código ' + ticket.code + '</p>' +
       '<button class="btn btn-primary btn-block" onclick="setEntregaScreen(\'validar\')">Validar otro ticket</button>' +
     '</div></div>');
@@ -448,7 +496,8 @@ async function renderEntregaHistorial(business){
   var mine = [];
   try { mine = await api('GET', '/api/tickets/mine'); } catch (e){ if (handleAuthError(e)) return; }
   var rows = mine.map(function(t){
-    return '<tr><td class="tabular">#' + t.number + '</td><td>' + esc(t.item) + (t.qty>1?' ×'+t.qty:'') + (t.note ? ' <span class="muted">(' + esc(t.note) + ')</span>' : '') + '</td></tr>';
+    var prod = (t.items || []).map(function(it){ return esc(it.name) + (it.qty>1?' ×'+it.qty:''); }).join(', ');
+    return '<tr><td class="tabular">#' + t.number + '</td><td>' + prod + (t.note ? ' <span class="muted">(' + esc(t.note) + ')</span>' : '') + '</td></tr>';
   }).join('');
   if (!rows) rows = '<tr><td colspan="2" class="muted">Todavía no validaste ningún ticket.</td></tr>';
   setApp(topbarHTML(business) + '<div class="screen">' + backLink('Volver al panel', "setEntregaScreen('panel')") +
@@ -502,14 +551,16 @@ async function adminResumenHTML(){
 async function adminTicketsHTML(){
   var tickets = await api('GET', '/api/tickets');
   var rows = tickets.map(function(t){
-    var search = (t.code + ' ' + t.item + ' ' + t.createdByName).toLowerCase();
+    var prodNames = (t.items || []).map(function(it){ return it.name; }).join(' ');
+    var search = (t.code + ' ' + prodNames + ' ' + t.createdByName).toLowerCase();
+    var prodDisplay = (t.items || []).map(function(it){ return esc(it.name) + (it.qty>1?' ×'+it.qty:''); }).join(', ');
     var accion = t.status === 'valido'
       ? (pendingAnular === t.code
           ? '<span class="muted">¿Anular? </span><button class="btn btn-danger btn-sm" onclick="anularTicket(\'' + t.code + '\')">Sí</button> <button class="btn btn-ghost btn-sm" onclick="cancelAnular()">No</button>'
           : '<button class="btn btn-ghost btn-sm" onclick="askAnular(\'' + t.code + '\')">Anular</button>')
       : '';
     return '<tr data-search="' + esc(search) + '"><td class="tabular">#' + t.number + '</td><td class="tabular">' + t.code + '</td>' +
-      '<td>' + esc(t.item) + (t.qty>1?' ×'+t.qty:'') + '</td><td class="tabular">' + fmtMoney(t.total) + '</td>' +
+      '<td>' + prodDisplay + '</td><td class="tabular">' + fmtMoney(t.total) + '</td>' +
       '<td>' + esc(t.createdByName) + '</td><td>' + fmtDateTime(t.createdAt) + '</td><td>' + statusBadge(t.status) + '</td>' +
       '<td>' + (t.usedByName ? esc(t.usedByName) : '—') + '</td><td>' + accion + '</td></tr>';
   }).join('');
