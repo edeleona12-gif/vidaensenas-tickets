@@ -56,6 +56,14 @@ function rowToTicket(r){
     createdAt: r.created_at, status: r.status, usedBy: r.used_by, usedByName: r.used_by_name, usedAt: r.used_at,
   };
 }
+// Vista reducida de un ticket para el rol Entrega: solo lo necesario para
+// identificar y entregar el pedido (número, producto, cantidad, nota y
+// estado) — sin precio, sin quién lo generó ni fechas.
+function rowToTicketForEntrega(r){
+  return {
+    code: r.code, number: r.number, item: r.item, note: r.note || '', qty: r.qty, status: r.status,
+  };
+}
 
 /* ---------- auth ---------- */
 app.get('/api/users', asyncRoute(async (req, res) => {
@@ -66,9 +74,15 @@ app.get('/api/business', asyncRoute(async (req, res) => {
   res.json({ business: await db.getSetting('business', 'Vida en Señas Villa Nueva') });
 }));
 app.post('/api/login', asyncRoute(async (req, res) => {
-  const { userId, pin } = req.body || {};
-  const r = await db.query('SELECT * FROM users WHERE id = $1', [String(userId || '')]);
-  const user = r.rows[0];
+  const { userId, email, pin } = req.body || {};
+  let user;
+  if (email){
+    const r = await db.query('SELECT * FROM users WHERE lower(email) = lower($1)', [String(email || '').trim()]);
+    user = r.rows[0];
+  } else {
+    const r = await db.query('SELECT * FROM users WHERE id = $1', [String(userId || '')]);
+    user = r.rows[0];
+  }
   if (!user || !bcrypt.compareSync(String(pin || ''), user.pin_hash)){
     return res.status(401).json({ error: 'invalid_credentials' });
   }
@@ -99,7 +113,7 @@ app.put('/api/menu', requireRole('admin'), asyncRoute(async (req, res) => {
 
 /* ---------- usuarios (admin) ---------- */
 app.get('/api/admin/users', requireRole('admin'), asyncRoute(async (req, res) => {
-  const r = await db.query('SELECT id, name, role FROM users ORDER BY role, name');
+  const r = await db.query('SELECT id, name, role, email FROM users ORDER BY role, name');
   res.json(r.rows);
 }));
 app.put('/api/admin/users', requireRole('admin'), asyncRoute(async (req, res) => {
@@ -107,13 +121,24 @@ app.put('/api/admin/users', requireRole('admin'), asyncRoute(async (req, res) =>
   for (const u of items){
     const name = String(u.name || '').trim();
     if (!name) continue;
-    if (u.pin && /^[0-9]{4,6}$/.test(String(u.pin))){
-      await db.query('UPDATE users SET name = $1, pin_hash = $2 WHERE id = $3', [name, bcrypt.hashSync(String(u.pin), 10), u.id]);
-    } else {
-      await db.query('UPDATE users SET name = $1 WHERE id = $2', [name, u.id]);
+    const email = String(u.email || '').trim();
+    try {
+      if (u.pin && /^[0-9]{4,6}$/.test(String(u.pin))){
+        await db.query(
+          'UPDATE users SET name = $1, email = $2, pin_hash = $3 WHERE id = $4',
+          [name, email || null, bcrypt.hashSync(String(u.pin), 10), u.id]
+        );
+      } else {
+        await db.query('UPDATE users SET name = $1, email = $2 WHERE id = $3', [name, email || null, u.id]);
+      }
+    } catch (e){
+      if (e && e.code === '23505'){
+        return res.status(400).json({ error: 'duplicate_email', email });
+      }
+      throw e;
     }
   }
-  const r = await db.query('SELECT id, name, role FROM users ORDER BY role, name');
+  const r = await db.query('SELECT id, name, role, email FROM users ORDER BY role, name');
   res.json(r.rows);
 }));
 
@@ -161,13 +186,15 @@ app.get('/api/tickets/mine', requireAuth, asyncRoute(async (req, res) => {
   } else {
     r = await db.query('SELECT * FROM tickets ORDER BY number DESC');
   }
-  res.json(r.rows.map(rowToTicket));
+  const mapper = user.role === 'entrega' ? rowToTicketForEntrega : rowToTicket;
+  res.json(r.rows.map(mapper));
 }));
 
 app.get('/api/tickets/lookup/:code', requireRole('entrega', 'admin'), asyncRoute(async (req, res) => {
   const r = await db.query('SELECT * FROM tickets WHERE code = $1', [req.params.code.toUpperCase()]);
   if (!r.rows.length) return res.status(404).json({ error: 'not_found' });
-  res.json(rowToTicket(r.rows[0]));
+  const mapper = req.session.user.role === 'entrega' ? rowToTicketForEntrega : rowToTicket;
+  res.json(mapper(r.rows[0]));
 }));
 
 app.post('/api/tickets/:code/redeem', requireRole('entrega'), asyncRoute(async (req, res) => {
@@ -182,9 +209,9 @@ app.post('/api/tickets/:code/redeem', requireRole('entrega'), asyncRoute(async (
   if (upd.rowCount === 0){
     const existing = await db.query('SELECT * FROM tickets WHERE code = $1', [code]);
     if (!existing.rows.length) return res.status(404).json({ error: 'not_found' });
-    return res.status(409).json({ error: 'already_used', ticket: rowToTicket(existing.rows[0]) });
+    return res.status(409).json({ error: 'already_used', ticket: rowToTicketForEntrega(existing.rows[0]) });
   }
-  res.json(rowToTicket(upd.rows[0]));
+  res.json(rowToTicketForEntrega(upd.rows[0]));
 }));
 
 app.post('/api/tickets/:code/void', requireRole('admin'), asyncRoute(async (req, res) => {

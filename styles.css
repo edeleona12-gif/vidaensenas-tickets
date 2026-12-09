@@ -233,7 +233,7 @@
   tr.row-hidden{ display:none; }
 
   .menu-row, .user-row{ display:grid; grid-template-columns:1fr 110px auto; gap:10px; align-items:end; padding:10px 0; border-bottom:1px solid var(--line); }
-  .user-row{ grid-template-columns:1fr 120px 90px auto; }
+  .user-row{ grid-template-columns:1fr 1fr 120px 90px auto; }
   .menu-row:last-child, .user-row:last-child{ border-bottom:none; }
 
   .toast{

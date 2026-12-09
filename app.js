@@ -3,6 +3,7 @@ var CURRENT_USER = null;
 var SCREEN = { caja: 'panel', entrega: 'panel', admin: 'resumen' };
 var loginRole = 'admin';
 var loginUserId = null;
+var loginEmail = '';
 var loginError = '';
 var entregaSearch = null;
 var pendingAnular = null;
@@ -197,8 +198,13 @@ async function renderLogin(){
         '<h2>Iniciar sesión</h2>' +
         '<div class="login-underline"></div>' +
         '<p class="sub">Ingresá tus credenciales para acceder al sistema de tickets.</p>' +
-        '<div class="field"><label for="loginUsuario">Usuario</label>' +
-          '<select id="loginUsuario" onchange="loginUserId=this.value">' + userOptions + '</select></div>' +
+        (loginRole === 'admin' ?
+          ('<div class="field"><label for="loginUsuario">Usuario</label>' +
+            '<select id="loginUsuario" onchange="loginUserId=this.value">' + userOptions + '</select></div>')
+        :
+          ('<div class="field"><label for="loginEmail">Correo</label>' +
+            '<input type="email" id="loginEmail" placeholder="correo@ejemplo.com" value="' + esc(loginEmail) + '" oninput="loginEmail=this.value" onkeydown="if(event.key===\'Enter\')document.getElementById(\'loginPin\').focus()"></div>')
+        ) +
         '<div class="field"><label for="loginPin">Contraseña</label>' +
           '<input type="password" inputmode="numeric" id="loginPin" maxlength="6" placeholder="••••" onkeydown="if(event.key===\'Enter\')submitLogin()"></div>' +
         '<div class="field"><label>Tipo de acceso</label><div class="role-toggle">' + roleBtns + '</div></div>' +
@@ -209,14 +215,20 @@ async function renderLogin(){
     '</div>' +
   '</div>');
 }
-function setLoginRole(role){ loginRole = role; loginUserId = null; loginError = ''; renderLogin(); }
+function setLoginRole(role){ loginRole = role; loginUserId = null; loginEmail = ''; loginError = ''; renderLogin(); }
 async function submitLogin(){
-  var select = document.getElementById('loginUsuario');
-  var userId = select ? select.value : loginUserId;
   var pin = (document.getElementById('loginPin') || {}).value || '';
+  var payload;
+  if (loginRole === 'admin'){
+    var select = document.getElementById('loginUsuario');
+    payload = { userId: select ? select.value : loginUserId, pin: pin.trim() };
+  } else {
+    var emailInput = document.getElementById('loginEmail');
+    payload = { email: emailInput ? emailInput.value.trim() : loginEmail, pin: pin.trim() };
+  }
   document.getElementById('btnLogin').disabled = true;
   try {
-    var data = await api('POST', '/api/login', { userId: userId, pin: pin.trim() });
+    var data = await api('POST', '/api/login', payload);
     CURRENT_USER = data.user;
     loginError = '';
     SCREEN = { caja: 'panel', entrega: 'panel', admin: 'resumen' };
@@ -372,16 +384,15 @@ function renderEntregaValidar(business){
     } else if (entregaSearch.ticket.status === 'valido'){
       var t2 = entregaSearch.ticket;
       panel = '<div class="result-panel rp-valido">' +
-        '<div class="space-between" style="margin-bottom:10px;"><div><div style="font-weight:700;font-size:1.05rem;">' + esc(t2.item) + (t2.qty>1?' × '+t2.qty:'') + '</div>' +
+        '<div class="space-between" style="margin-bottom:14px;"><div>' +
+        '<div class="muted tabular" style="font-size:.85rem;">Ticket #' + String(t2.number).padStart(4,'0') + '</div>' +
+        '<div style="font-weight:700;font-size:1.05rem;">' + esc(t2.item) + (t2.qty>1?' × '+t2.qty:'') + '</div>' +
         (t2.note ? '<div class="muted">' + esc(t2.note) + '</div>' : '') + '</div>' + statusBadge(t2.status) + '</div>' +
-        '<div class="tabular" style="font-size:1.2rem;font-weight:700;margin-bottom:4px;">' + fmtMoney(t2.total) + '</div>' +
-        '<div class="muted" style="margin-bottom:14px;">Generado por ' + esc(t2.createdByName) + ' · ' + fmtDateTime(t2.createdAt) + '</div>' +
         '<button class="btn btn-primary btn-block" id="btnConfirmar" onclick="confirmarEntrega()">Confirmar entrega</button></div>';
     } else if (entregaSearch.ticket.status === 'entregado'){
       var t3 = entregaSearch.ticket;
       panel = '<div class="result-panel rp-entregado row" style="align-items:flex-start;">' + iconCross() +
-        '<div><strong>Este ticket ya fue entregado.</strong><br>' + esc(t3.item) + (t3.qty>1?' × '+t3.qty:'') + ' · ' + fmtMoney(t3.total) + '<br>' +
-        '<span class="muted">Entregado por ' + esc(t3.usedByName) + ' el ' + fmtDateTime(t3.usedAt) + '</span></div></div>';
+        '<div><strong>Este ticket ya fue entregado.</strong><br>Ticket #' + String(t3.number).padStart(4,'0') + ' — ' + esc(t3.item) + (t3.qty>1?' × '+t3.qty:'') + '</div></div>';
     } else {
       panel = '<div class="result-panel rp-anulado row" style="align-items:center;">' + iconCross() + '<span>Este ticket fue <strong>anulado</strong> y ya no tiene validez.</span></div>';
     }
@@ -417,7 +428,7 @@ async function confirmarEntrega(){
     var business = (await api('GET', '/api/business')).business;
     setApp(topbarHTML(business) + '<div class="screen screen-narrow"><div class="card" style="text-align:center;">' +
       iconCheck('rp-icon') + '<h2 style="margin:10px 0 4px;">Entregado</h2>' +
-      '<p class="muted" style="margin-bottom:4px;">' + esc(ticket.item) + (ticket.qty>1?' × '+ticket.qty:'') + ' · ' + fmtMoney(ticket.total) + '</p>' +
+      '<p class="muted" style="margin-bottom:4px;">Ticket #' + String(ticket.number).padStart(4,'0') + ' — ' + esc(ticket.item) + (ticket.qty>1?' × '+ticket.qty:'') + '</p>' +
       '<p class="muted" style="margin-bottom:18px;">Código ' + ticket.code + '</p>' +
       '<button class="btn btn-primary btn-block" onclick="setEntregaScreen(\'validar\')">Validar otro ticket</button>' +
     '</div></div>');
@@ -437,12 +448,11 @@ async function renderEntregaHistorial(business){
   var mine = [];
   try { mine = await api('GET', '/api/tickets/mine'); } catch (e){ if (handleAuthError(e)) return; }
   var rows = mine.map(function(t){
-    return '<tr><td class="tabular">#' + t.number + '</td><td>' + esc(t.item) + (t.qty>1?' ×'+t.qty:'') + '</td>' +
-      '<td class="tabular">' + fmtMoney(t.total) + '</td><td>' + fmtDateTime(t.usedAt) + '</td></tr>';
+    return '<tr><td class="tabular">#' + t.number + '</td><td>' + esc(t.item) + (t.qty>1?' ×'+t.qty:'') + (t.note ? ' <span class="muted">(' + esc(t.note) + ')</span>' : '') + '</td></tr>';
   }).join('');
-  if (!rows) rows = '<tr><td colspan="4" class="muted">Todavía no validaste ningún ticket.</td></tr>';
+  if (!rows) rows = '<tr><td colspan="2" class="muted">Todavía no validaste ningún ticket.</td></tr>';
   setApp(topbarHTML(business) + '<div class="screen">' + backLink('Volver al panel', "setEntregaScreen('panel')") +
-    '<div class="card"><p class="eyebrow">Tus entregas</p><div class="table-wrap"><table><thead><tr><th>#</th><th>Producto</th><th>Total</th><th>Entregado</th></tr></thead><tbody>' + rows + '</tbody></table></div></div></div>');
+    '<div class="card"><p class="eyebrow">Tus entregas</p><div class="table-wrap"><table><thead><tr><th>#</th><th>Producto</th></tr></thead><tbody>' + rows + '</tbody></table></div></div></div>');
 }
 
 /* ---------- ADMIN ---------- */
@@ -561,36 +571,44 @@ async function guardarMenu(){
   renderAdmin();
 }
 async function adminUsuariosHTML(){
-  if (!usersDraft) usersDraft = (await api('GET', '/api/admin/users')).map(function(u){ return { id: u.id, name: u.name, role: u.role, pin: '' }; });
+  if (!usersDraft) usersDraft = (await api('GET', '/api/admin/users')).map(function(u){ return { id: u.id, name: u.name, role: u.role, email: u.email || '', pin: '' }; });
   var rows = usersDraft.map(function(u, i){
     return '<div class="user-row" data-user-row="' + i + '">' +
       '<div class="field" style="margin:0;"><label>Nombre</label><input type="text" id="user-name-' + i + '" value="' + esc(u.name) + '"></div>' +
+      '<div class="field" style="margin:0;"><label>Correo' + (u.role === 'admin' ? ' (no se usa para iniciar sesión)' : '') + '</label><input type="email" id="user-email-' + i + '" value="' + esc(u.email) + '" placeholder="correo@ejemplo.com"></div>' +
       '<div class="field" style="margin:0;"><label>Nueva contraseña (opcional)</label><input type="text" inputmode="numeric" id="user-pin-' + i + '" value="" maxlength="6" placeholder="4 a 6 dígitos"></div>' +
       '<div class="field" style="margin:0;"><label>Rol</label><span class="chip" style="display:inline-flex;">' + esc(ROLE_LABELS[u.role] || u.role) + '</span></div>' +
       '<span></span>' +
     '</div>';
   }).join('');
   return '<div class="card"><p class="eyebrow">Usuarios</p>' +
-    '<p class="helper-text" style="margin-bottom:14px;">Por seguridad no se muestran las contraseñas actuales. Dejá el campo vacío para conservar la actual, o escribí una nueva de 4 a 6 dígitos.</p>' +
+    '<p class="helper-text" style="margin-bottom:14px;">Por seguridad no se muestran las contraseñas actuales. Dejá el campo vacío para conservar la actual, o escribí una nueva de 4 a 6 dígitos. Caja y Entrega inician sesión con su correo; Admin sigue usando el selector de usuario.</p>' +
     '<div class="stack" style="gap:0;">' + rows + '</div>' +
     '<div class="row" style="margin-top:16px;"><button class="btn btn-primary" onclick="guardarUsuarios()">Guardar cambios</button></div></div>';
 }
 function syncUsersDraftFromDOM(){
   document.querySelectorAll('[data-user-row]').forEach(function(row){
     var idx = row.getAttribute('data-user-row');
-    var nameEl = document.getElementById('user-name-' + idx), pinEl = document.getElementById('user-pin-' + idx);
-    if (nameEl && usersDraft[idx]){ usersDraft[idx].name = nameEl.value; usersDraft[idx].pin = pinEl.value; }
+    var nameEl = document.getElementById('user-name-' + idx), emailEl = document.getElementById('user-email-' + idx), pinEl = document.getElementById('user-pin-' + idx);
+    if (nameEl && usersDraft[idx]){ usersDraft[idx].name = nameEl.value; usersDraft[idx].email = emailEl.value; usersDraft[idx].pin = pinEl.value; }
   });
 }
 async function guardarUsuarios(){
   syncUsersDraftFromDOM();
-  var payload = usersDraft.map(function(u){ return { id: u.id, name: u.name.trim(), pin: u.pin.trim() }; });
+  var payload = usersDraft.map(function(u){ return { id: u.id, name: u.name.trim(), email: u.email.trim(), pin: u.pin.trim() }; });
   if (payload.some(function(u){ return !u.name; })){ flash('Cada usuario necesita un nombre.'); return; }
   try {
     await api('PUT', '/api/admin/users', payload);
     usersDraft = null;
     flash('Usuarios actualizados.');
-  } catch (e){ if (!handleAuthError(e)) flash('No se pudieron guardar los usuarios.'); }
+  } catch (e){
+    if (handleAuthError(e)) return;
+    if (e && e.status === 400 && e.data && e.data.error === 'duplicate_email'){
+      flash('Ese correo ya lo usa otro usuario: ' + e.data.email);
+    } else {
+      flash('No se pudieron guardar los usuarios.');
+    }
+  }
   renderAdmin();
 }
 function adminAjustesHTML(business){

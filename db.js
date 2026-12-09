@@ -45,9 +45,12 @@ async function init(){
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('admin','caja','entrega')),
-      pin_hash TEXT NOT NULL
+      pin_hash TEXT NOT NULL,
+      email TEXT
     );
   `);
+  await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;`);
+  await query(`CREATE UNIQUE INDEX IF NOT EXISTS users_email_unique ON users (lower(email)) WHERE email IS NOT NULL;`);
   await query(`
     CREATE TABLE IF NOT EXISTS menu (
       id SERIAL PRIMARY KEY,
@@ -80,16 +83,16 @@ async function init(){
     await setSetting('next_number', '1');
 
     const defaultUsers = [
-      ['admin', 'Administrador', 'admin', '1234'],
-      ['caja1', 'Caja 1', 'caja', '1111'],
-      ['caja2', 'Caja 2', 'caja', '2222'],
-      ['entrega1', 'Entrega 1', 'entrega', '3333'],
-      ['entrega2', 'Entrega 2', 'entrega', '4444'],
+      ['admin', 'Administrador', 'admin', '1234', null],
+      ['caja1', 'Caja 1', 'caja', '1111', 'caja1@vidaensenas.com'],
+      ['caja2', 'Caja 2', 'caja', '2222', 'caja2@vidaensenas.com'],
+      ['entrega1', 'Entrega 1', 'entrega', '3333', 'entrega1@vidaensenas.com'],
+      ['entrega2', 'Entrega 2', 'entrega', '4444', 'entrega2@vidaensenas.com'],
     ];
-    for (const [id, name, role, pin] of defaultUsers){
+    for (const [id, name, role, pin, email] of defaultUsers){
       await query(
-        'INSERT INTO users (id, name, role, pin_hash) VALUES ($1, $2, $3, $4)',
-        [id, name, role, bcrypt.hashSync(pin, 10)]
+        'INSERT INTO users (id, name, role, pin_hash, email) VALUES ($1, $2, $3, $4, $5)',
+        [id, name, role, bcrypt.hashSync(pin, 10), email]
       );
     }
 
@@ -105,6 +108,18 @@ async function init(){
 
     await setSetting('seeded', '1');
     console.log('Base de datos inicializada con usuarios, menú y PIN por defecto.');
+  }
+
+  // Migración: asigna un correo por defecto a los usuarios de Caja/Entrega que
+  // ya existían antes de este cambio y todavía no tienen correo asignado.
+  const defaultEmails = {
+    caja1: 'caja1@vidaensenas.com',
+    caja2: 'caja2@vidaensenas.com',
+    entrega1: 'entrega1@vidaensenas.com',
+    entrega2: 'entrega2@vidaensenas.com',
+  };
+  for (const [id, email] of Object.entries(defaultEmails)){
+    await query('UPDATE users SET email = $2 WHERE id = $1 AND email IS NULL', [id, email]);
   }
 }
 
