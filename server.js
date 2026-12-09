@@ -260,7 +260,7 @@ app.get('/api/summary', requireAuth, asyncRoute(async (req, res) => {
 }));
 
 /* ---------- frontend estático ---------- */
-const STATIC_FILES = new Set(['index.html', 'styles.css', 'app.js', 'qrcode-lib.js']);
+const STATIC_FILES = new Set(['index.html', 'styles.css', 'app.js', 'qrcode-lib.js', 'logo.png']);
 app.use((req, res, next) => {
   const name = req.path.replace(/^\//, '');
   if (STATIC_FILES.has(name)) return res.sendFile(path.join(__dirname, name));
